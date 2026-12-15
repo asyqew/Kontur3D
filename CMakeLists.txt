@@ -13,6 +13,7 @@ find_path(KONTUR_OCCT_INCLUDE STEPCAFControl_Reader.hxx HINTS "${KONTUR_OCCT_ROO
 add_library(KonturStep SHARED step.cpp)
 set_target_properties(KonturStep PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/step")
 target_compile_features(KonturStep PRIVATE cxx_std_20)
+target_compile_definitions(KonturStep PRIVATE _WIN32_WINNT=0x0A00)
 target_include_directories(KonturStep SYSTEM PRIVATE "${KONTUR_OCCT_INCLUDE}")
 foreach(component IN ITEMS TKDESTEP TKXSBase TKXCAF TKLCAF TKCDF TKMesh TKTopAlgo TKBRep TKGeomBase TKG3d TKMath TKernel)
     find_library(KONTUR_${component} NAMES "${component}" HINTS "${KONTUR_OCCT_ROOT}/lib" REQUIRED)

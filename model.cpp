@@ -12,6 +12,7 @@
 #include <assimp/scene.h>
 
 #include "model.hpp"
+#include "language.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -61,7 +62,7 @@ Model loadStep(const fs::path& path, std::span<const std::uint8_t> bytes) {
     }();
     Model model;
     if (!module.read) {
-        model.error = L"Не удалось загрузить модуль импорта STEP (код " + std::to_wstring(module.error) + L").";
+        model.error = ui::moduleError + std::to_wstring(module.error) + L").";
         return model;
     }
     module.read(path.c_str(), &model, bytes.data(), bytes.size());
@@ -267,7 +268,7 @@ std::vector<Material> loadMaterials(const aiScene& scene, const fs::path& path, 
             auto image = embedded || !thumbnail || safeSidecar(path.parent_path(), imagePath)
                 ? decode(factory.Get(), embedded, imagePath) : Image{};
             if (image.pixels.empty()) {
-                model.warnings.push_back(L"Текстура недоступна: " + relative.wstring());
+                model.warnings.push_back(ui::textureMissing + relative.wstring());
             } else {
                 entry->second = int(model.images.size());
                 model.images.push_back(std::move(image));
@@ -308,7 +309,7 @@ Model loadModel(const fs::path& path) {
 Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailBytes) {
     Model model;
     if (!supported(path)) {
-        model.error = L"Поддерживаются OBJ, PLY, STL, FBX, GLB, glTF и STEP.";
+        model.error = ui::supported;
         return model;
     }
     const auto ext = extension(path);
@@ -348,10 +349,10 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
         // Triangulation replaces faces while retaining the vertex indices.
         scene = importer.ApplyPostProcessing(aiProcess_Triangulate);
     }
-    for (const auto& file : missing) model.warnings.push_back(L"Файл недоступен: " + file);
+    for (const auto& file : missing) model.warnings.push_back(ui::missing + file);
     if (!scene || !scene->mRootNode) {
         model.error = wide(importer.GetErrorString());
-        if (model.error.empty()) model.error = L"Не удалось прочитать модель.";
+        if (model.error.empty()) model.error = ui::readFailed;
         return model;
     }
 
@@ -374,7 +375,7 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
     });
     if (!std::isfinite(low[0]) || !std::isfinite(low[1]) || !std::isfinite(low[2]) ||
         !std::isfinite(high[0]) || !std::isfinite(high[1]) || !std::isfinite(high[2])) {
-        model.error = L"В файле нет геометрии с корректными координатами.";
+        model.error = ui::invalid;
         return model;
     }
     std::array<double, 3> center;
@@ -445,6 +446,6 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
         for (unsigned slot = 0; slot < node.mNumMeshes; ++slot) addMesh(node.mMeshes[slot], transform, object);
         ++object;
     });
-    if (!model.vertices) model.error = L"В файле нет вершин.";
+    if (!model.vertices) model.error = ui::empty;
     return model;
 }

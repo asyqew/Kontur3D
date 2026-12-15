@@ -1,68 +1,71 @@
-# Контур 3D
+# Kontur 3D
 
-**Просмотр 3D-моделей и CAD-сборок для Windows 10 и 11 x64.** Откройте модель двойным щелчком, проверьте геометрию и материалы или найдите нужный файл по эскизу в Проводнике.
+A lightweight 3D viewer for Windows 10 and 11 (x64). Open a model from File Explorer, check its dimensions, and inspect its mesh or CAD faces.
 
-[**Скачать для Windows**](https://github.com/asyqew/Kontur3D/releases/download/v1.1.0/Kontur3D-1.1.0-win64-Setup.exe) · [Что нового](https://github.com/asyqew/Kontur3D/releases/latest) · [Попробовать на модели Orbit](docs/Orbit.glb?raw=true)
+[**Download for Windows**](https://github.com/asyqew/Kontur3D/releases/download/v1.2.0/Kontur3D-1.2.0-win64-Setup.exe) · [Release notes](https://github.com/asyqew/Kontur3D/releases/latest) · [Download the Orbit sample](docs/Orbit.glb?raw=true)
 
-![Модель Orbit в окне Контур 3D с панелью геометрии](docs/viewer.png)
+![Orbit in Kontur 3D with the floor grid and geometry panel visible](docs/viewer.png)
 
-| Формат | Возможности |
+| Format | What you can inspect |
 | --- | --- |
-| OBJ, FBX, GLB, glTF | Геометрия, базовые цвета и текстуры |
-| PLY, STL | Поверхности, облака точек PLY |
-| STEP, STP | Сборки, границы граней и размеры в миллиметрах |
+| OBJ, FBX, GLB, glTF | Geometry, base colors, and textures |
+| PLY, STL | Meshes and PLY point clouds |
+| STEP, STP | Assemblies, face boundaries, and dimensions in millimeters |
 
-## Установка и обновление
+## Install or update
 
-1. Скачайте и запустите файл с окончанием `-Setup.exe`. Если уже установлена версия 1.0, закройте её и подтвердите обновление в прежней папке. Удалять её заранее не нужно.
-2. Если хотите открывать модели двойным щелчком, выберите «Контур 3D» в разделе «Приложения по умолчанию» для нужных расширений. Установщик сохраняет существующий выбор.
-3. Откройте модель через «Пуск» → «Контур 3D» или перетащите её в окно. Для OBJ и glTF сохраняйте относительные пути к материалам, текстурам и буферам.
+1. Download the installer and run it. If you already have Kontur 3D, close it and confirm the update. Setup uses the existing folder and preserves your default apps.
+2. To open files by double-clicking, choose Kontur 3D under **Default apps** in Windows Settings for the extensions you want.
+3. Launch Kontur 3D from Start and drop a file into the window. Keep linked materials, textures, and buffers in their original locations relative to OBJ and glTF files.
 
-Сборка 1.1.0 без цифровой подписи. Для проверки файла сравните результат `Get-FileHash .\Kontur3D-1.1.0-win64-Setup.exe` со значением в `SHA256SUMS.txt` из выпуска.
+The viewer and setup use Russian when the Windows display language is Russian and English otherwise. The viewer checks the language each time it starts.
 
-## Управление
+The installer is unsigned. To check the download, run `Get-FileHash .\Kontur3D-1.2.0-win64-Setup.exe` in PowerShell and compare the hash with `SHA256SUMS.txt` on the release page.
 
-| Действие | Управление |
-|---|---|
-| Открыть файл | Ctrl+O |
-| Вращать камеру | Левая кнопка мыши |
-| Сдвигать вид | Правая или средняя кнопка мыши либо Shift + левая кнопка |
-| Приближать | Колесо мыши |
-| Вписать модель в кадр | F |
-| Показать или скрыть сетку пола | G |
-| Показать или скрыть каркас модели | W |
-| Переключить текстуры и раскраску объектов | T |
+## Controls
 
-Строки «Вершины», «Полигоны» и «Треугольники» в правом верхнем углу включают соответствующий режим каркаса. В режиме «Полигоны» видны исходные границы граней. «Каркас модели» скрывает или возвращает выбранный режим. Панель также показывает габариты в единицах сцены и количество точек или линий, если они есть в файле.
+| Action | Mouse or keyboard |
+| --- | --- |
+| Open a file | Ctrl+O |
+| Orbit | Left drag |
+| Pan | Right drag, middle drag, or Shift + left drag |
+| Zoom | Mouse wheel |
+| Fit to view | F |
+| Toggle the floor grid | G |
+| Toggle wireframe | W |
+| Switch between textures and object colors | T |
+| Copy the full file path | Click the path in the lower left |
 
-Для STEP строка «Грани» показывает границы CAD-поверхностей. Просмотрщик строит треугольники для отображения криволинейных поверхностей, показывает цвета поверхностей из STEP и приводит габариты к миллиметрам.
+Click **Vertices**, **Polygons**, or **Triangles** in the geometry panel to turn on wireframe and select an overlay. **Polygons** shows original face boundaries where available. Press **W** to hide or restore the selected overlay. The panel also shows dimensions in scene units and counts for points and lines when present.
 
-Нажмите на путь в левом нижнем углу, чтобы скопировать его целиком. При выключенных текстурах просмотрщик раскрашивает модель по объектам. Если объект один, цвета назначаются по материалам.
+For STEP models, **Faces** shows CAD surface boundaries. Kontur 3D tessellates curved surfaces for display, reads face colors, and reports dimensions in millimeters.
 
-Материалы отображаются по базовому цвету, цветам вершин и цветовым текстурам. Рендеринг использует простое направленное освещение. Карты нормалей, металлическости и шероховатости, а также воспроизведение анимаций не входят в эту версию.
+Turn off textures to distinguish objects by color. For single-object models, colors are assigned by material. The viewer uses directional lighting, base colors, vertex colors, and color textures. It does not play animations or render normal, metallic, or roughness maps.
 
-## Эскизы в Проводнике
+## File Explorer thumbnails
 
-Установщик включает эскизы для текущего пользователя. Выберите крупные значки в Проводнике и разрешите отображение эскизов.
+Setup registers thumbnail providers for the current user. Select large icons in File Explorer and make sure thumbnails are enabled.
 
-Проводник запрашивает изображение, а «Контур 3D» рисует модель в отдельном процессе без окна. Эскизы поддерживают те же расширения, что и просмотрщик. Связанные текстуры и буферы используются для OBJ, FBX, GLB и glTF, когда они лежат рядом с моделью или в её подпапках на локальном диске. Для STEP эскиз показывает геометрию модели. Для файла размером свыше 48 МБ или если отрисовка заняла больше 4,5 секунды Проводник может показать обычный значок.
+A separate background process renders previews for all supported formats. For OBJ, FBX, GLB, and glTF, linked resources can be read from the model's folder or its subfolders on a local drive. STEP previews show geometry only. Explorer may show a generic icon for files over 48 MB or previews that take longer than 4.5 seconds.
 
-## Сборка из исходников
+## Build from source
 
-Проект использует C++20, Win32, OpenGL и WIC. Модуль STEP загружается по запросу. Для сборки нужны PowerShell 7, CMake, Ninja, NSIS 3 и MSYS2 UCRT64 с GCC, Assimp 6, Open CASCADE 7.9.3 и oneTBB.
+Kontur 3D uses C++20, Win32, OpenGL, and Windows Imaging Component. The STEP module loads on demand. Building an installer requires PowerShell 7, CMake, Ninja, NSIS 3, and MSYS2 UCRT64 with GCC, Assimp 6, Open CASCADE 7.9.3, and oneTBB.
 
-В терминале MSYS2 UCRT64 установите зависимости совместимых версий.
+Install compatible packages in an MSYS2 UCRT64 shell.
 
 ```sh
 pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,assimp,opencascade,tbb}
 ```
 
-Скачайте [исходники OCCT 7.9.3](https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V7_9_3.tar.gz) и распакуйте их. В PowerShell укажите каталог, содержащий `src/TKService`. Заголовки и библиотеки OCCT должны соответствовать версии исходников. Для выпуска 1.1.0 использован пакет MSYS2 `7.9.3-3`.
+Extract the [OCCT 7.9.3 sources](https://github.com/asyqew/Kontur3D/releases/download/v1.1.0/OCCT-7.9.3.tar.gz). The headers, libraries, and sources must match. This release uses MSYS2 package version `7.9.3-3`. In PowerShell, point `-OcctSource` to the directory containing `src/TKService`.
 
 ```powershell
 ./build.ps1 -Occt C:/msys64/ucrt64 -OcctSource C:/dev/OCCT-7_9_3
 ```
 
-Установщик появится в `dist`. Ключ `-StageOnly` пропускает упаковку. Для обычной разработки достаточно собрать проект CMake, указав `KONTUR_OCCT_ROOT` и разместив зависимости OCCT рядом с `step/KonturStep.dll`. Сценарий выпуска пересобирает TKService без дополнительных мультимедийных библиотек.
+The installer is written to `dist`. Use `-StageOnly` to skip packaging. For development, configure CMake with `KONTUR_OCCT_ROOT` and place OCCT dependencies next to `step/KonturStep.dll`. The release script rebuilds TKService without optional multimedia libraries.
 
-Сведения о сторонних компонентах приведены в [NOTICE](docs/NOTICE.txt). Тексты лицензий поставляются в папке `licenses` установленного приложения.
+To test a viewer language in the current PowerShell session, set `$env:KONTUR3D_LANG` to `en` or `ru` before launch. Remove the variable to restore automatic detection.
+
+See [third-party notices](docs/NOTICE.txt). License texts are included in the installed application's `licenses` directory.

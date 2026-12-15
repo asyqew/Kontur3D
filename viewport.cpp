@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "language.hpp"
+
 namespace {
 constexpr GLenum arrayBuffer = 0x8892;
 constexpr GLenum staticDraw = 0x88E4;
@@ -130,7 +132,7 @@ void Viewport::show(Model incoming) {
             if (glGetError() != GL_NO_ERROR) {
                 glDeleteTextures(1, &textures[i]);
                 textures[i] = 0;
-                model.warnings.push_back(L"Видеодрайвер не смог загрузить текстуру.");
+                model.warnings.push_back(ui::driver);
             }
         }
         model.images.clear();

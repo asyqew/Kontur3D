@@ -16,8 +16,9 @@
 #include <thread>
 #include <utility>
 
+#include "language.hpp"
+
 namespace {
-constexpr wchar_t title[] = L"Контур 3D";
 constexpr COLORREF chrome = RGB(22, 24, 28);
 constexpr COLORREF panel = RGB(28, 31, 36);
 constexpr COLORREF text = RGB(233, 237, 241);
@@ -30,7 +31,6 @@ constexpr UINT initializeGraphics = WM_APP + 1;
 enum Control { openFile = 100, fitView, floorGrid, wireframe, details, textures, copyPath,
                vertices, polygons, triangles, welcomeOpen };
 constexpr int controlCount = welcomeOpen - openFile + 1;
-constexpr wchar_t mouseHelp[] = L"ЛКМ  Вращать     ПКМ  Сдвигать     Колесо  Масштаб";
 
 std::wstring count(std::uint64_t number);
 
@@ -146,8 +146,8 @@ struct App {
         EnableWindow(button(fitView), !current.empty());
         EnableWindow(button(wireframe), !current.empty());
         EnableWindow(button(textures), !current.empty());
-        SetWindowTextW(button(textures), view.model.cad ? L"Цвета модели" : L"Текстуры модели");
-        SetWindowTextW(button(polygons), view.model.cad ? L"Грани" : L"Полигоны");
+        SetWindowTextW(button(textures), view.model.cad ? ui::colors : ui::textures);
+        SetWindowTextW(button(polygons), view.model.cad ? ui::faces : ui::polygons);
         for (int id = vertices; id <= triangles; ++id) {
             ShowWindow(button(id), current.empty() ? SW_HIDE : SW_SHOWNA);
             EnableWindow(button(id), id == vertices || view.model.triangles != 0);
@@ -171,7 +171,7 @@ struct App {
         std::error_code error;
         auto absolute = fs::absolute(file, error);
         requested = error ? std::move(file) : std::move(absolute);
-        status = L"Открываем " + requested.filename().wstring() + L"…";
+        status = ui::opening + requested.filename().wstring() + L"…";
         statusWarning = false;
         detail.clear();
         ready.store(false, std::memory_order_relaxed);
@@ -213,12 +213,12 @@ struct App {
                 if (!detail.empty()) detail += L"\r\n";
                 detail += issue;
             }
-            auto caption = current.filename().wstring() + L"  ·  " + title;
+            auto caption = current.filename().wstring() + L"  ·  " + ui::title;
             SetWindowTextW(frame, caption.c_str());
-            status = detail.empty() ? L"" : L"Есть предупреждения";
+            status = detail.empty() ? L"" : ui::warnings;
         } else {
             for (const auto& issue : model.warnings) detail += L"\r\n" + issue;
-            status = L"Не удалось открыть " + requested.filename().wstring();
+            status = ui::openFailed + requested.filename().wstring();
         }
         statusWarning = !detail.empty();
         update();
@@ -229,8 +229,7 @@ struct App {
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = frame;
-        dialog.lpstrFilter = L"3D-модели\0*.obj;*.ply;*.stl;*.fbx;*.glb;*.gltf;*.step;*.stp\0"
-                             L"Модели STEP (*.step;*.stp)\0*.step;*.stp\0Все файлы\0*.*\0";
+        dialog.lpstrFilter = ui::filter;
         dialog.lpstrFile = file;
         dialog.nMaxFile = DWORD(std::size(file));
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
@@ -256,7 +255,7 @@ struct App {
             if (!current.empty()) copyCurrentPath();
             return;
         case details:
-            if (!detail.empty()) MessageBoxW(frame, detail.c_str(), title, MB_OK | MB_ICONINFORMATION);
+            if (!detail.empty()) MessageBoxW(frame, detail.c_str(), ui::title, MB_OK | MB_ICONINFORMATION);
             return;
         }
         for (int toggle : {floorGrid, wireframe, textures, vertices, polygons, triangles})
@@ -282,7 +281,7 @@ struct App {
             }
             if (data) GlobalFree(data);
         }
-        copyFeedback = copied ? L"Путь скопирован" : L"Не удалось скопировать";
+        copyFeedback = copied ? ui::copied : ui::copyFailed;
         SetTimer(frame, copyTimer, 1500, nullptr);
         InvalidateRect(button(copyPath), nullptr, FALSE);
     }
@@ -321,17 +320,17 @@ LRESULT CALLBACK overlayProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
     fill(dc, rect, window == app->hint || window == app->notice ? RGB(29, 33, 39) : panel);
     const int padding = app->scale(10);
     if (window == app->hint) {
-        label(dc, mouseHelp, {padding, 0, rect.right - padding, rect.bottom}, app->font, muted,
+        label(dc, ui::mouseHelp, {padding, 0, rect.right - padding, rect.bottom}, app->font, muted,
               DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     } else if (window == app->notice) {
         label(dc, app->status, {padding, 0, rect.right - padding, rect.bottom}, app->font,
               app->statusWarning ? warning : muted, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     } else if (window == app->empty) {
         const bool loading = app->worker.joinable();
-        label(dc, loading ? L"Загрузка модели…" : app->glFailed ? L"3D-сцена недоступна" : L"Откройте 3D-модель",
+        label(dc, loading ? ui::loading : app->glFailed ? ui::unavailable : ui::welcome,
               {padding, app->scale(22), rect.right - padding, app->scale(55)}, app->heading, text,
               DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-        label(dc, loading ? app->requested.filename().wstring() : L"Перетащите файл в окно",
+        label(dc, loading ? app->requested.filename().wstring() : ui::drop,
               {padding, app->scale(55), rect.right - padding, app->scale(80)}, app->font, muted,
               DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         label(dc, L"OBJ  ·  PLY  ·  STL  ·  FBX  ·  GLB  ·  glTF  ·  STEP",
@@ -348,14 +347,14 @@ LRESULT CALLBACK overlayProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
                   DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             y += rowHeight;
         };
-        label(dc, L"Геометрия", {padding, 0, rect.right - padding, app->scale(23)}, app->strong, accent,
+        label(dc, ui::geometry, {padding, 0, rect.right - padding, app->scale(23)}, app->strong, accent,
               DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-        if (model.points || model.lines) row(model.points ? L"Точки / линии" : L"Линии",
+        if (model.points || model.lines) row(model.points ? ui::pointsLines : ui::lines,
             model.points ? count(model.points) + L" / " + count(model.lines) : count(model.lines));
         wchar_t dimensions[100]{};
         std::swprintf(dimensions, std::size(dimensions), L"%.3g × %.3g × %.3g",
                       model.dimensions[0], model.dimensions[1], model.dimensions[2]);
-        row(model.cad ? L"Габариты, мм" : L"Габариты", dimensions);
+        row(model.cad ? ui::boundsMm : ui::bounds, dimensions);
     }
     EndPaint(window, &paint);
     return 0;
@@ -464,8 +463,8 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
                                    0, 0, 1, 1, window, nullptr, instance, nullptr);
         app->notice = CreateWindowExW(0, L"KonturOverlay", L"", WS_CHILD | WS_CLIPSIBLINGS,
                                      0, 0, 1, 1, window, nullptr, instance, nullptr);
-        const wchar_t* labels[]{L"Открыть…", L"Вписать в кадр", L"Сетка пола", L"Каркас модели", L"Подробности",
-                                L"Текстуры модели", L"", L"Вершины", L"Полигоны", L"Треугольники", L"Открыть файл…"};
+        const wchar_t* labels[]{ui::open, ui::fit, ui::grid, ui::wire, ui::details,
+                                ui::textures, L"", ui::vertices, ui::polygons, ui::triangles, ui::openFile};
         for (int i = 0; i < controlCount; ++i) {
             app->buttons[i] = CreateWindowExW(0, L"BUTTON", labels[i],
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | BS_OWNERDRAW,
@@ -485,7 +484,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
         app->glReady = app->view.initialize(app->canvas);
         app->glFailed = !app->glReady;
         if (!app->glReady) {
-            app->status = L"Не удалось запустить OpenGL.";
+            app->status = ui::glError;
             app->statusWarning = true;
             EnableWindow(app->buttons[0], FALSE);
         }
@@ -599,7 +598,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const int width = std::min(int(work.right - work.left), MulDiv(1000, dpi, 96));
     const int height = std::min(int(work.bottom - work.top), MulDiv(710, dpi, 96));
-    HWND frame = CreateWindowExW(0, L"Kontur3D", title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND frame = CreateWindowExW(0, L"Kontur3D", ui::title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - height) / 2,
         width, height, nullptr, nullptr, instance, nullptr);
     if (!frame) return 1;

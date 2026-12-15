@@ -1,3 +1,4 @@
+#include "language.hpp"
 #include "model.hpp"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -154,7 +155,7 @@ void buildScene(const std::vector<StepPart>& parts, Model& model, bool thumbnail
     Bnd_Box bounds;
     for (const auto& part : parts) BRepBndLib::AddOptimal(part.shape, bounds, false, false);
     if (bounds.IsVoid() || bounds.IsOpen()) {
-        model.error = L"Не удалось вычислить габариты модели STEP.";
+        model.error = ui::stepSize;
         return;
     }
     const auto low = bounds.CornerMin(), high = bounds.CornerMax();
@@ -162,7 +163,7 @@ void buildScene(const std::vector<StepPart>& parts, Model& model, bool thumbnail
     model.dimensions = {high.X() - low.X(), high.Y() - low.Y(), high.Z() - low.Z()};
     const auto diagonal = low.Distance(high);
     if (!std::isfinite(diagonal)) {
-        model.error = L"Координаты модели STEP выходят за допустимые пределы.";
+        model.error = ui::stepRange;
         return;
     }
     const Frame frame{gp_Pnt(low.XYZ() + (high.XYZ() - low.XYZ()) * 0.5), diagonal > 0 ? 2 / diagonal : 1};
@@ -171,29 +172,29 @@ void buildScene(const std::vector<StepPart>& parts, Model& model, bool thumbnail
     SceneBuilder builder(model, frame, tolerance);
     for (const auto& part : parts) {
         BRepMesh_IncrementalMesh tessellator(part.shape, tolerance, false, 0.2, !thumbnail);
-        if (!tessellator.IsDone()) model.warnings.push_back(L"Часть поверхностей STEP не удалось подготовить для показа.");
+        if (!tessellator.IsDone()) model.warnings.push_back(ui::stepPartial);
         builder.add(part.shape, part.styles);
     }
-    if (model.meshes.empty()) model.error = L"В файле STEP нет геометрии, которую можно отобразить.";
+    if (model.meshes.empty()) model.error = ui::stepEmpty;
 }
 
 void importStep(const fs::path& path, Model& model) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        model.error = L"Не удалось открыть файл STEP.";
+        model.error = ui::stepOpen;
         return;
     }
     STEPCAFControl_Reader reader;
     reader.SetColorMode(true);
     const auto name = path.u8string();
     if (reader.ReadStream(reinterpret_cast<const char*>(name.c_str()), input) != IFSelect_RetDone) {
-        model.error = L"Не удалось прочитать данные STEP.";
+        model.error = ui::stepRead;
         return;
     }
     Handle(TDocStd_Document) document = new TDocStd_Document("BinXCAF");
     XCAFDoc_DocumentTool::SetLengthUnit(document, 0.001);
     if (!reader.Transfer(document)) {
-        model.error = L"В файле STEP не найдена геометрия для импорта.";
+        model.error = ui::stepGeometry;
         return;
     }
     const auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
@@ -214,7 +215,7 @@ void importStepThumbnail(const std::uint8_t* bytes, size_t size, Model& model) {
     std::istringstream input(std::string(reinterpret_cast<const char*>(bytes), size), std::ios::binary);
     STEPControl_Reader reader;
     if (reader.ReadStream("thumbnail.step", input) != IFSelect_RetDone || !reader.TransferRoots()) {
-        model.error = L"Не удалось прочитать данные STEP.";
+        model.error = ui::stepRead;
         return;
     }
     buildScene({StepPart{reader.OneShape(), {}}}, model, true);
@@ -227,8 +228,8 @@ extern "C" __declspec(dllexport) void readKonturStep(const wchar_t* path, Model*
         if (size) importStepThumbnail(bytes, size, *model);
         else importStep(path, *model);
     } catch (const Standard_Failure&) {
-        model->error = L"Не удалось построить геометрию STEP.";
+        model->error = ui::stepBuild;
     } catch (const std::exception&) {
-        model->error = L"Не удалось загрузить модель STEP.";
+        model->error = ui::stepLoad;
     }
 }
