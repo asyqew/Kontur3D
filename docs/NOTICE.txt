@@ -1,0 +1,12 @@
+Kontur 3D 1.1.0
+Uses Open CASCADE Technology (OCCT) 7.9.3, Copyright Open CASCADE SAS.
+LGPL 2.1 with the Open CASCADE exception. See LICENSE_LGPL_21.txt and
+OCCT_LGPL_EXCEPTION.txt. DLLs are dynamically linked in the step directory.
+TKService is built without multimedia backends. Sources and build instructions:
+https://github.com/asyqew/Kontur3D/releases/tag/v1.1.0
+https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-opencascade
+
+oneTBB (Intel Corporation and contributors), Apache 2.0, see oneTBB.txt.
+https://github.com/uxlfoundation/oneTBB
+Assimp, Minizip, zlib, bzip2, GCC runtime and winpthreads license texts
+are included alongside this notice.
