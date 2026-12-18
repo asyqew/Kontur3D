@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -36,18 +37,29 @@ struct Mesh {
     float cutoff = 0.5f;
 };
 
+struct Animation;
 struct Model {
+    std::shared_ptr<Animation> animation;
+    std::vector<std::wstring> clipNames;
+    int frames{};
+    double duration{};
     std::vector<Mesh> meshes;
     std::vector<Image> images;
     std::uint64_t vertices{}, faces{}, triangles{}, lines{}, points{};
     std::array<double, 3> dimensions{};
-    bool cad = false;
+    bool cad = false, skeleton = false;
     float floor{};
     std::vector<std::wstring> warnings;
     std::wstring error;
 };
 
 bool supported(const fs::path& path);
+fs::path absoluteModelPath(const fs::path& path);
 std::wstring wide(const std::string& value);
 Model loadModel(const fs::path& path);
 Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailBytes);
+
+namespace Assimp { class Importer; }
+void attachAnimation(Model&, Assimp::Importer&, std::array<double,3> center, double scale);
+void selectClip(Model&, size_t index);
+void poseFrame(Model&, int frame);

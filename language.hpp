@@ -74,4 +74,7 @@ inline const auto stepGeometry = ru ? L"В файле STEP не найдена �
 inline const auto stepBuild = ru ? L"Не удалось построить геометрию STEP." : L"Could not build STEP geometry.";
 inline const auto stepLoad = ru ? L"Не удалось загрузить модель STEP." : L"Could not load the STEP model.";
 inline const auto driver = ru ? L"Видеодрайвер не смог загрузить текстуру." : L"The graphics driver could not load a texture.";
+inline const auto animation = ru ? L"Анимация" : L"Animation";
+inline const auto noPack = ru ? L"ZIP не содержит доступного набора FBX или превышает лимит размера." :
+    L"No readable FBX pack in this ZIP, or the size limit was exceeded.";
 } // namespace ui

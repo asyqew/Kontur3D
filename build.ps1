@@ -59,7 +59,7 @@ if ($StageOnly) { return }
 
 Push-Location $PSScriptRoot
 try {
-    $installer = Join-Path $build.FullName 'Kontur3D-1.2.0-win64-Setup.exe'
+    $installer = Join-Path $build.FullName 'Kontur3D-1.4.1-win64-Setup.exe'
     & $Nsis /INPUTCHARSET UTF8 "/DOUTPUT=$installer" "/DPAYLOAD=$($payload.FullName)" installer.nsi
     if ($LASTEXITCODE -ne 0) { throw 'NSIS packaging failed.' }
     Copy-Item -LiteralPath $installer -Destination $out.FullName

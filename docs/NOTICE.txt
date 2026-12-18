@@ -1,4 +1,4 @@
-Kontur 3D 1.2.0
+Kontur 3D 1.4.1
 Uses Open CASCADE Technology (OCCT) 7.9.3, Copyright Open CASCADE SAS.
 LGPL 2.1 with the Open CASCADE exception. See LICENSE_LGPL_21.txt and
 OCCT_LGPL_EXCEPTION.txt. DLLs are dynamically linked in the step directory.

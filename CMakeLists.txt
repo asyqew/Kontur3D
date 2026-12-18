@@ -2,10 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 project(Kontur3D LANGUAGES CXX RC)
 
 find_package(assimp CONFIG REQUIRED)
-add_executable(Kontur3D WIN32 main.cpp model.cpp viewport.cpp thumbnail.cpp kontur.rc)
+add_executable(Kontur3D WIN32 main.cpp model.cpp animation.cpp pack.cpp viewport.cpp thumbnail.cpp kontur.rc)
 target_compile_features(Kontur3D PRIVATE cxx_std_20)
 target_compile_definitions(Kontur3D PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
-target_link_libraries(Kontur3D PRIVATE assimp::assimp opengl32 windowscodecs ole32 uuid comdlg32 shell32 dwmapi)
+target_link_libraries(Kontur3D PRIVATE assimp::assimp minizip opengl32 windowscodecs ole32 uuid comdlg32 shell32 dwmapi)
 
 set(KONTUR_OCCT_ROOT "" CACHE PATH "Open CASCADE 7.9 installation prefix")
 find_path(KONTUR_OCCT_INCLUDE STEPCAFControl_Reader.hxx HINTS "${KONTUR_OCCT_ROOT}/include"

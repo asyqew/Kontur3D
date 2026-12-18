@@ -12,6 +12,7 @@
 #include <assimp/scene.h>
 
 #include "model.hpp"
+#include "pack.hpp"
 #include "language.hpp"
 #include <algorithm>
 #include <bit>
@@ -20,6 +21,7 @@
 #include <cwctype>
 #include <limits>
 #include <map>
+#include <utility>
 #include <set>
 #include <string_view>
 
@@ -160,6 +162,80 @@ private:
     const fs::path& path;
     std::span<const std::uint8_t> bytes;
 };
+
+// Match clips by named joints and their parents. This does not retarget rigs.
+bool matchesRig(const aiScene& base, const aiScene& source, const aiAnimation& clip) {
+    if (!clip.mNumChannels) return false;
+    for (unsigned i=0; i<clip.mNumChannels; ++i) {
+        const auto& name = clip.mChannels[i]->mNodeName;
+        const auto* a = base.mRootNode->FindNode(name);
+        const auto* b = source.mRootNode->FindNode(name);
+        if (!a || !b || !a->mParent || !b->mParent || a->mParent->mName != b->mParent->mName) return false;
+    }
+    return true;
+}
+
+std::unique_ptr<Assimp::Importer> importPack(std::vector<PackFile>& files,
+                                            std::set<std::wstring>& missing, const fs::path& virtualPath) {
+    struct Member {
+        PackFile* file;
+        std::unique_ptr<Assimp::Importer> reader;
+    };
+    std::vector<Member> members;
+    size_t baseIndex = SIZE_MAX;
+    for (auto& file : files) {
+        auto reader = std::make_unique<Assimp::Importer>();
+        reader->SetIOHandler(new LocalFiles(missing, virtualPath, file.data));
+        const auto* scene = reader->ReadFile(utf8(virtualPath), aiProcess_GenSmoothNormals | aiProcess_JoinIdenticalVertices);
+        if (!scene || !scene->mRootNode) continue;
+        if (scene->mNumMeshes) {
+            if (file.selected) return reader;
+            if (baseIndex == SIZE_MAX) baseIndex = members.size();
+            else continue;
+        }
+        // Keep only animation data for the remaining entries.
+        members.push_back({&file, std::move(reader)});
+    }
+    if (members.empty()) return {};
+    if (baseIndex == SIZE_MAX) baseIndex = 0;
+    auto& base = members[baseIndex];
+    auto* scene = const_cast<aiScene*>(base.reader->GetScene());
+    std::vector<std::unique_ptr<aiAnimation>> clips;
+    bool matched = false;
+    for (auto& member : members) {
+        auto* src = const_cast<aiScene*>(member.reader->GetScene());
+        for (unsigned i=0; i<src->mNumAnimations; ++i) {
+            auto* clip = src->mAnimations[i];
+            if (src != scene && !matchesRig(*scene,*src,*clip)) continue;
+            auto label = utf8(fs::path(member.file->name).replace_extension());
+            if (src->mNumAnimations > 1) label += " / " + std::string(clip->mName.C_Str());
+            clip->mName.Set(label);
+            // Transfer ownership only for compatible animation channels.
+            std::unique_ptr<aiAnimation> owned(std::exchange(src->mAnimations[i],nullptr));
+            if (member.file->selected && !matched) {
+                clips.insert(clips.begin(),std::move(owned));
+                matched = true;
+            } else clips.push_back(std::move(owned));
+        }
+    }
+    if (!matched && std::any_of(files.begin(),files.end(),[](const auto& f){return f.selected;})) return {};
+    // Packs often put the reference pose first. Prefer idle or a full motion.
+    if (!matched) {
+        auto rank = [](const aiAnimation* clip) {
+            if (clip->mDuration <= 1) return 2;
+            return _stricmp(clip->mName.C_Str(), "idle") == 0 ? 0 : 1;
+        };
+        std::stable_sort(clips.begin(), clips.end(), [&](const auto& a, const auto& b) {
+            return rank(a.get()) < rank(b.get());
+        });
+    }
+    auto list = std::make_unique<aiAnimation*[]>(clips.size());
+    for (size_t i=0; i<clips.size(); ++i) list[i] = clips[i].release();
+    delete[] scene->mAnimations;
+    scene->mAnimations = list.release();
+    scene->mNumAnimations = unsigned(clips.size());
+    return std::move(base.reader);
+}
 
 struct ComApartment {
     HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -302,23 +378,50 @@ bool supported(const fs::path& path) {
            ext == L".fbx" || ext == L".glb" || ext == L".gltf" || ext == L".step" || ext == L".stp";
 }
 
+fs::path absoluteModelPath(const fs::path& path) {
+    // MinGW's filesystem::absolute treats UNC paths as relative to the current drive/share.
+    const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+    if (!needed) return path;
+    std::wstring result(needed, L'\0');
+    const DWORD length = GetFullPathNameW(path.c_str(), needed, result.data(), nullptr);
+    if (!length || length >= needed) return path;
+    result.resize(length);
+    return fs::path(std::move(result));
+}
+
 Model loadModel(const fs::path& path) {
-    return loadModel(fs::absolute(path), {});
+    return loadModel(absoluteModelPath(path), {});
 }
 
 Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailBytes) {
     Model model;
-    if (!supported(path)) {
+    const bool zip = thumbnailBytes.empty() && extension(path) == L".zip";
+    if (!zip && !supported(path)) {
         model.error = ui::supported;
         return model;
     }
     const auto ext = extension(path);
     if (ext == L".step" || ext == L".stp") return loadStep(path, thumbnailBytes);
     std::set<std::wstring> missing;
-    Assimp::Importer importer;
-    importer.SetIOHandler(new LocalFiles(missing, path, thumbnailBytes));
-    const auto* scene = importer.ReadFile(utf8(path),
-        aiProcess_GenSmoothNormals | aiProcess_JoinIdenticalVertices);
+    const fs::path virtualPath(L"member.fbx");
+    std::vector<PackFile> files;
+    std::unique_ptr<Assimp::Importer> reader;
+    if (zip || (ext == L".fbx" && thumbnailBytes.empty())) {
+        files = readPack(path, !zip);
+        if (!files.empty()) reader = importPack(files, missing, virtualPath);
+    }
+    const bool packed = bool(reader);
+    if (!reader) {
+        if (zip) {
+            model.error = ui::noPack;
+            return model;
+        }
+        reader = std::make_unique<Assimp::Importer>();
+        reader->SetIOHandler(new LocalFiles(missing, path, thumbnailBytes));
+        reader->ReadFile(utf8(path), aiProcess_GenSmoothNormals | aiProcess_JoinIdenticalVertices);
+    }
+    auto& importer = *reader;
+    const auto* scene = importer.GetScene();
     struct Topology {
         std::uint64_t faces{};
         std::vector<unsigned> edges;
@@ -356,6 +459,11 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
         return model;
     }
 
+    if (!scene->mNumMeshes && scene->mNumAnimations && thumbnailBytes.empty()) {
+        attachAnimation(model, importer, {}, 1.0);
+        if (!model.animation || !model.lines) model.error = ui::empty;
+        return model;
+    }
     std::array<double, 3> low, high;
     low.fill(std::numeric_limits<double>::infinity());
     high.fill(-std::numeric_limits<double>::infinity());
@@ -387,7 +495,7 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
     const double scale = diagonal > 0 ? 2 / diagonal : 1;
     model.floor = float(-model.dimensions[1] * scale * 0.5);
 
-    const auto materials = loadMaterials(*scene, path, model, !thumbnailBytes.empty());
+    const auto materials = loadMaterials(*scene, packed ? virtualPath : path, model, packed || !thumbnailBytes.empty());
     auto addMesh = [&](unsigned index, const aiMatrix4x4& transform, unsigned object) {
         const auto& input = *scene->mMeshes[index];
         if (!input.mNumVertices) return;
@@ -447,5 +555,6 @@ Model loadModel(const fs::path& path, std::span<const std::uint8_t> thumbnailByt
         ++object;
     });
     if (!model.vertices) model.error = ui::empty;
+    else if (thumbnailBytes.empty()) attachAnimation(model, importer, center, scale);
     return model;
 }

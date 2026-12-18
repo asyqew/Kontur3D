@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cwchar>
 #include <cstring>
 #include <optional>
@@ -25,6 +27,8 @@ constexpr COLORREF text = RGB(233, 237, 241);
 constexpr COLORREF muted = RGB(164, 174, 185);
 constexpr COLORREF accent = RGB(151, 218, 227);
 constexpr COLORREF warning = RGB(251, 191, 131);
+constexpr int clipPicker = 120;
+constexpr UINT_PTR playTimer = 3;
 constexpr UINT_PTR loadTimer = 1;
 constexpr UINT_PTR copyTimer = 2;
 constexpr UINT initializeGraphics = WM_APP + 1;
@@ -35,7 +39,8 @@ constexpr int controlCount = welcomeOpen - openFile + 1;
 std::wstring count(std::uint64_t number);
 
 struct App {
-    HWND frame{}, canvas{}, info{}, empty{}, hint{}, notice{};
+    int activeClip{};
+    HWND clips{}, timeline{}, frame{}, canvas{}, info{}, empty{}, hint{}, notice{};
     HWND buttons[controlCount]{};
     HFONT font{}, strong{}, heading{};
     UINT dpi = 96;
@@ -62,6 +67,60 @@ struct App {
     int scale(int value) const { return MulDiv(value, dpi, 96); }
     HWND button(int id) const { return buttons[id - openFile]; }
 
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point started;
+    int sampleIndex{}, startIndex{};
+    bool playing{}, dragging{}, resumeAfterDrag{};
+
+    void seek(int index) {
+        const auto& m = view.model;
+        if (!m.frames) return;
+        sampleIndex = std::clamp(index, 0, m.frames - 1);
+        poseFrame(view.model, sampleIndex);
+        InvalidateRect(canvas, nullptr, FALSE);
+        InvalidateRect(timeline, nullptr, FALSE);
+    }
+
+    void play(bool on) {
+        playing = on && view.model.frames > 1;
+        if (playing) {
+            startIndex = sampleIndex;
+            started = Clock::now();
+            SetTimer(frame, playTimer, 10, nullptr);
+        } else KillTimer(frame, playTimer);
+        InvalidateRect(timeline, nullptr, FALSE);
+    }
+
+    void tick() {
+        if (!playing || IsIconic(frame)) return;
+        const auto& m = view.model;
+        const double elapsed = std::chrono::duration<double>(Clock::now() - started).count();
+        const double t = std::fmod(elapsed / m.duration + double(startIndex) / (m.frames - 1), 1.0);
+        const int index = int(std::round(t * (m.frames - 1)));
+        if (index != sampleIndex) seek(index);
+    }
+
+    void populateClips() {
+        activeClip = 0;
+        InvalidateRect(clips, nullptr, FALSE);
+        SendMessageW(clips, CB_RESETCONTENT, 0, 0);
+        if (view.model.clipNames.size() < 2) return;
+        for (const auto& name : view.model.clipNames)
+            SendMessageW(clips, CB_ADDSTRING, 0, LPARAM(name.c_str()));
+        SendMessageW(clips, CB_SETCURSEL, 0, 0);
+    }
+
+    void changeClip() {
+        int selected = int(SendMessageW(clips, CB_GETCURSEL, 0, 0));
+        if (selected == activeClip || selected < 0 || size_t(selected) >= view.model.clipNames.size()) return;
+        selectClip(view.model, selected);
+        activeClip = selected;
+        InvalidateRect(clips, nullptr, FALSE);
+        sampleIndex = 0;
+        play(playing);
+        InvalidateRect(canvas, nullptr, FALSE);
+    }
+
     void makeFonts() {
         if (font) DeleteObject(font);
         if (strong) DeleteObject(strong);
@@ -74,6 +133,10 @@ struct App {
         font = make(13, FW_NORMAL);
         strong = make(13, FW_SEMIBOLD);
         heading = make(21, FW_SEMIBOLD);
+        SendMessageW(clips, WM_SETFONT, WPARAM(strong), TRUE);
+        SendMessageW(clips, CB_SETITEMHEIGHT, 0, scale(28));
+        SendMessageW(clips, CB_SETITEMHEIGHT, WPARAM(-1), scale(38)-6);
+        SendMessageW(clips, CB_SETDROPPEDWIDTH, scale(320), 0);
         for (auto button : buttons) if (button) SendMessageW(button, WM_SETFONT, WPARAM(font), TRUE);
     }
 
@@ -113,6 +176,13 @@ struct App {
         place(button(welcomeOpen), (width - welcomeWidth) / 2, welcomeTop + scale(90), welcomeWidth, scale(36));
 
         const int bottom = height - inset - scale(24);
+        const int barTop = bottom - scale(44);
+        const bool multiple = view.model.clipNames.size() > 1;
+        const int pickerWidth = std::clamp(width / 4, scale(150), scale(250));
+        if (multiple) place(clips, width - inset - pickerWidth, barTop, pickerWidth, scale(270));
+        ShowWindow(clips, multiple ? SW_SHOWNA : SW_HIDE);
+        place(timeline, inset, barTop, width - inset * 2 - (multiple ? pickerWidth + gap : 0), scale(38));
+        ShowWindow(timeline, view.model.frames ? SW_SHOWNA : SW_HIDE);
         const bool hasHint = !current.empty() && detail.empty() && width >= scale(720);
         const int rightWidth = !detail.empty() ? scale(106) : hasHint ? scale(355) : 0;
         ShowWindow(hint, hasHint ? SW_SHOWNA : SW_HIDE);
@@ -128,7 +198,7 @@ struct App {
         const int available = width - 2 * inset - rightWidth - (rightWidth ? gap : 0);
         place(button(copyPath), inset, bottom, std::min(available, std::max(scale(133), int(pathSize.cx) + scale(14))),
               scale(24));
-        place(notice, inset, current.empty() ? bottom : bottom - scale(27),
+        place(notice, inset, current.empty() ? bottom : (view.model.frames ? barTop : bottom) - scale(27),
               std::min(available, scale(400)), scale(24));
         InvalidateRect(canvas, nullptr, FALSE);
     }
@@ -168,16 +238,14 @@ struct App {
             pending = std::move(file);
             return;
         }
-        std::error_code error;
-        auto absolute = fs::absolute(file, error);
-        requested = error ? std::move(file) : std::move(absolute);
+        requested = absoluteModelPath(file);
         status = ui::opening + requested.filename().wstring() + L"…";
         statusWarning = false;
         detail.clear();
         ready.store(false, std::memory_order_relaxed);
         worker = std::thread([this, path = requested] {
             try {
-                loaded = loadModel(path);
+                loaded = loadModel(path, {});
             } catch (const std::exception& failure) {
                 loaded.error = wide(failure.what());
             }
@@ -208,7 +276,11 @@ struct App {
             current = requested;
             copyFeedback = nullptr;
             if (!model.triangles) view.overlay = Overlay::vertices;
+            if (GetCapture() == timeline) ReleaseCapture();
             view.show(std::move(model));
+            populateClips();
+            sampleIndex = 0;
+            play(view.model.frames > 1);
             for (const auto& issue : view.model.warnings) {
                 if (!detail.empty()) detail += L"\r\n";
                 detail += issue;
@@ -309,6 +381,139 @@ std::wstring count(std::uint64_t number) {
     return value;
 }
 
+// Keep the native dropdown, keyboard navigation and accessibility, but match
+// the closed field to the timeline instead of the classic white Win32 border.
+WNDPROC comboProc{};
+LRESULT CALLBACK clipFieldProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_ERASEBKGND) return TRUE;
+    if (message != WM_PAINT) {
+        const auto result = CallWindowProcW(comboProc, window, message, wParam, lParam);
+        if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == CB_SETCURSEL ||
+            message == WM_LBUTTONUP || message == WM_LBUTTONDOWN || message == WM_KEYDOWN)
+            InvalidateRect(window, nullptr, FALSE);
+        return result;
+    }
+    PAINTSTRUCT paint{};
+    auto dc = BeginPaint(window, &paint);
+    RECT bounds{};
+    GetClientRect(window, &bounds);
+    const auto px = [](int v) { return app->scale(v); };
+    fill(dc, bounds, GetFocus() == window ? accent : RGB(59,67,76));
+    InflateRect(&bounds, -1, -1);
+    fill(dc, bounds, panel);
+    const int x = bounds.right - px(18), y = bounds.bottom / 2;
+    auto pen = CreatePen(PS_SOLID, px(2), accent);
+    auto old = SelectObject(dc, pen);
+    MoveToEx(dc, x-px(5), y-px(2), nullptr);
+    LineTo(dc, x, y+px(3));
+    LineTo(dc, x+px(5), y-px(2));
+    SelectObject(dc, old);
+    DeleteObject(pen);
+    const auto& names = app->view.model.clipNames;
+    if (size_t(app->activeClip) < names.size()) {
+        bounds.left += px(10);
+        bounds.right -= px(34);
+        label(dc, names[app->activeClip], bounds, app->strong, text,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
+    EndPaint(window, &paint);
+    return 0;
+}
+
+LRESULT CALLBACK timelineProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_ERASEBKGND) return TRUE;
+    if (!app || !app->view.model.frames) return DefWindowProcW(window, message, wParam, lParam);
+    RECT bounds{};
+    GetClientRect(window, &bounds);
+    const auto px = [](int v) { return app->scale(v); };
+    const int frames = app->view.model.frames;
+    const int left = px(57), right = std::max(left + 1, int(bounds.right) - px(frames > 99999 ? 185 : 122));
+    const auto scrub = [&] {
+        const double t = std::clamp(double(GET_X_LPARAM(lParam) - left) / (right - left), 0.0, 1.0);
+        app->seek(int(std::round(t * (frames - 1))));
+    };
+    switch (message) {
+    case WM_SETCURSOR:
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
+    case WM_LBUTTONDOWN:
+        SetFocus(app->canvas);
+        if (GET_X_LPARAM(lParam) < px(40)) app->play(!app->playing);
+        else if (GET_X_LPARAM(lParam) <= right + px(12)) {
+            app->resumeAfterDrag = app->playing;
+            app->play(false);
+            app->dragging = true;
+            SetCapture(window);
+            scrub();
+        }
+        return 0;
+    case WM_MOUSEMOVE:
+        if (app->dragging) scrub();
+        return 0;
+    case WM_LBUTTONUP:
+        if (app->dragging) {
+            scrub();
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (app->dragging) {
+            app->dragging = false;
+            app->play(app->resumeAfterDrag);
+        }
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC target = BeginPaint(window, &paint);
+        auto dc = CreateCompatibleDC(target);
+        auto bitmap = CreateCompatibleBitmap(target, bounds.right, bounds.bottom);
+        auto old = SelectObject(dc, bitmap);
+        fill(dc, bounds, panel);
+        const int y = bounds.bottom / 2;
+        const int button = px(38), mid = button / 2;
+        fill(dc, {0, 0, button, bounds.bottom}, accent);
+        if (app->playing) {
+            for (int x : {-6,2}) fill(dc, {mid + px(x), y - px(7), mid + px(x+4), y + px(7)}, chrome);
+        } else {
+            POINT triangle[]{{mid-px(5), y-px(8)}, {mid+px(8),y}, {mid-px(5),y+px(8)}};
+            auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+            auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+            SetDCBrushColor(dc, chrome);
+            Polygon(dc, triangle, 3);
+            SelectObject(dc, brush);
+            SelectObject(dc, pen);
+        }
+        const int x = left + MulDiv(right-left, app->sampleIndex, frames-1);
+        const auto track = RGB(71,81,91);
+        const int half = px(2);
+        fill(dc, {left,y-half,right,y+half},track);
+        fill(dc, {left,y-half,x,y+half},accent);
+        const int step = std::max(1, int(std::ceil(double(frames-1)*px(9)/(right-left))));
+        for (int i=0; i<frames; i+=step) {
+            const int tick = left + MulDiv(right-left,i,frames-1);
+            fill(dc, {tick,y+px(5),tick+1,y+px(i%(step*5) ? 8 : 11)},track);
+        }
+        auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        SetDCBrushColor(dc,accent);
+        const int r = px(6);
+        Ellipse(dc,x-r,y-r,x+r+1,y+r+1);
+        SelectObject(dc, brush);
+        SelectObject(dc, pen);
+        const auto value = std::to_wstring(app->sampleIndex+1) + L" / " + std::to_wstring(frames);
+        label(dc, value, {right+px(10),0,bounds.right-px(14),bounds.bottom}, app->strong, text,
+              DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        BitBlt(target,0,0,bounds.right,bounds.bottom,dc,0,0,SRCCOPY);
+        SelectObject(dc,old);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        EndPaint(window,&paint);
+        return 0;
+    }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
 LRESULT CALLBACK overlayProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_ERASEBKGND) return TRUE;
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
@@ -365,12 +570,16 @@ LRESULT CALLBACK canvasProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_ERASEBKGND: return TRUE;
     case WM_PAINT: {
         PAINTSTRUCT paint{};
+        // Camera repaints can keep WM_TIMER waiting. Sample the playback clock
+        // before BeginPaint so this paint also consumes seek()'s invalidation.
+        app->tick();
         BeginPaint(window, &paint);
         RECT bounds{};
         GetClientRect(window, &bounds);
         if (app->glReady) app->view.paint(bounds.right, bounds.bottom);
         else fill(paint.hdc, bounds, panel);
         EndPaint(window, &paint);
+        if (app->playing) UpdateWindow(app->timeline);
         return 0;
     }
     case WM_LBUTTONDOWN:
@@ -463,6 +672,14 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
                                    0, 0, 1, 1, window, nullptr, instance, nullptr);
         app->notice = CreateWindowExW(0, L"KonturOverlay", L"", WS_CHILD | WS_CLIPSIBLINGS,
                                      0, 0, 1, 1, window, nullptr, instance, nullptr);
+        app->timeline = CreateWindowExW(0, L"KonturTimeline", L"", WS_CHILD | WS_CLIPSIBLINGS,
+                                       0, 0, 1, 1, window, nullptr, instance, nullptr);
+        app->clips = CreateWindowExW(0, L"COMBOBOX", nullptr,
+            WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST |
+            CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
+            0, 0, 1, 1, window, HMENU(INT_PTR(clipPicker)), instance, nullptr);
+        comboProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(app->clips, GWLP_WNDPROC,
+                                                reinterpret_cast<LONG_PTR>(clipFieldProc)));
         const wchar_t* labels[]{ui::open, ui::fit, ui::grid, ui::wire, ui::details,
                                 ui::textures, L"", ui::vertices, ui::polygons, ui::triangles, ui::openFile};
         for (int i = 0; i < controlCount; ++i) {
@@ -492,7 +709,11 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
     case WM_ERASEBKGND: return TRUE;
     case WM_SIZE:
-        if (app->canvas && wParam != SIZE_MINIMIZED) app->layout(LOWORD(lParam), HIWORD(lParam));
+        if (wParam == SIZE_MINIMIZED) KillTimer(window, playTimer);
+        else if (app->canvas) {
+            if (app->playing) SetTimer(window, playTimer, 10, nullptr);
+            app->layout(LOWORD(lParam), HIWORD(lParam));
+        }
         return 0;
     case WM_DPICHANGED: {
         app->dpi = HIWORD(wParam);
@@ -506,10 +727,38 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
         limits->ptMinTrackSize = {app->scale(584), app->scale(360)};
         return 0;
     }
+    case WM_MEASUREITEM:
+        if (wParam == clipPicker) {
+            reinterpret_cast<MEASUREITEMSTRUCT*>(lParam)->itemHeight = app->scale(28);
+            return TRUE;
+        }
+        return FALSE;
+    case WM_CTLCOLORLISTBOX:
+        SetDCBrushColor(HDC(wParam), panel);
+        return LRESULT(GetStockObject(DC_BRUSH));
     case WM_DRAWITEM:
+        if (wParam == clipPicker) {
+            const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            const bool selected = item.itemState & ODS_SELECTED;
+            fill(item.hDC, item.rcItem, selected ? RGB(42,64,69) : panel);
+            if (item.itemID < app->view.model.clipNames.size()) {
+                auto bounds = item.rcItem;
+                InflateRect(&bounds, -app->scale(8), 0);
+                label(item.hDC, app->view.model.clipNames[item.itemID], bounds, app->strong,
+                      selected ? accent : text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
+            return TRUE;
+        }
         drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
         return TRUE;
     case WM_COMMAND:
+        if (LOWORD(wParam) == clipPicker) {
+            if (HIWORD(wParam) == CBN_SELENDOK ||
+                (HIWORD(wParam) == CBN_SELCHANGE && !SendMessageW(app->clips, CB_GETDROPPEDSTATE, 0, 0)))
+                app->changeClip();
+            if (HIWORD(wParam) == CBN_CLOSEUP) SetFocus(app->canvas);
+            return 0;
+        }
         if (LOWORD(wParam) >= openFile && LOWORD(wParam) <= welcomeOpen) app->action(LOWORD(wParam));
         return 0;
     case WM_MOUSEWHEEL:
@@ -529,6 +778,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
     }
     case WM_TIMER:
+        if (wParam == playTimer) app->tick();
         if (wParam == loadTimer) app->finishLoad();
         if (wParam == copyTimer) {
             KillTimer(window, copyTimer);
@@ -590,6 +840,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     App state;
     app = &state;
     registerWindow(instance, L"KonturCanvas", canvasProc, CS_OWNDC | CS_HREDRAW | CS_VREDRAW);
+    registerWindow(instance, L"KonturTimeline", timelineProc, CS_HREDRAW | CS_VREDRAW);
     registerWindow(instance, L"KonturOverlay", overlayProc, CS_HREDRAW | CS_VREDRAW);
     auto icon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     registerWindow(instance, L"Kontur3D", mainProc, CS_HREDRAW | CS_VREDRAW, icon);
@@ -612,6 +863,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (!startupModel.empty()) state.startLoad(startupModel);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (message.hwnd == state.clips && SendMessageW(state.clips, CB_GETDROPPEDSTATE, 0, 0)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+            continue;
+        }
+        if (message.message == WM_KEYDOWN && state.view.model.frames && !state.dragging) {
+            if (message.wParam == VK_SPACE) {
+                if (!(message.lParam & (1 << 30))) state.play(!state.playing);
+                continue;
+            }
+            if (message.wParam == VK_LEFT || message.wParam == VK_RIGHT) {
+                state.play(false);
+                state.seek(state.sampleIndex + (message.wParam == VK_LEFT ? -1 : 1));
+                continue;
+            }
+        }
         if (TranslateAcceleratorW(frame, keys, &message)) continue;
         if (message.message == WM_KEYDOWN && (message.wParam == VK_TAB || message.wParam == VK_RETURN) &&
             IsDialogMessageW(frame, &message)) continue;

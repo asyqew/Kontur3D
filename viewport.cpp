@@ -137,7 +137,7 @@ void Viewport::show(Model incoming) {
         }
         model.images.clear();
     }
-    if (genBuffers && bindBuffer && bufferData && deleteBuffers && !model.meshes.empty()) {
+    if (!model.animation && genBuffers && bindBuffer && bufferData && deleteBuffers && !model.meshes.empty()) {
         buffers.resize(model.meshes.size());
         genBuffers(GLsizei(buffers.size()), buffers.data());
         for (size_t i = 0; i < buffers.size(); ++i) {
@@ -247,8 +247,16 @@ void Viewport::drawMesh(size_t index, bool outline) const {
     glEnable(GL_LIGHTING);
     if (!mesh.triangles.empty()) glDrawElements(GL_TRIANGLES, GLsizei(mesh.triangles.size()), GL_UNSIGNED_INT, mesh.triangles.data());
     glDisable(GL_LIGHTING);
+    if (model.skeleton) {
+        glLineWidth(4);
+        glPointSize(9);
+    }
     if (!mesh.lines.empty()) glDrawElements(GL_LINES, GLsizei(mesh.lines.size()), GL_UNSIGNED_INT, mesh.lines.data());
     if (!mesh.points.empty()) glDrawElements(GL_POINTS, GLsizei(mesh.points.size()), GL_UNSIGNED_INT, mesh.points.data());
+    if (model.skeleton) {
+        glLineWidth(1);
+        glPointSize(3);
+    }
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_TEXTURE_2D);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
